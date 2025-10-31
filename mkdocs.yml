@@ -1,9 +1,9 @@
 site_name: Vuln101
-
+site_description: "Vuln101 - roadmap to binary vulnerability research for starters"
 nav:
   - Home: index.md
   - About: about.md
-  
+
   - Workshops:
     - Workshop 1 — Where to Start: workshop1-where-to-start.md
     - Workshop 2 — Tools & Fundamentals: workshop2-tools-fundamentals.md
