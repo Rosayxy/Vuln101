@@ -302,7 +302,1067 @@
             <!-- block content -->
                 <section class="p-md-5 section-content">
     <article>
-        <p><h1 id="the-basics-of-software-analysis-from-the-level-of-a-compiler">The basics of software analysis -- from the level of a compiler</h1></p>
+        <p><h1 id="-">软件分析基础 - 从编译器的视角理解程序</h1>
+<p>在漏洞挖掘中，我们经常需要理解程序的行为：数据从哪里来？流向哪里？哪些代码会被执行？本章将介绍一些程序分析相关的核心概念。</p>
+<h2 id="1-abstract-syntax-tree-ast">1. 抽象语法树（Abstract Syntax Tree, AST）</h2>
+<h3 id="11-ast">1.1 什么是 AST？</h3>
+<p>在介绍控制流和数据流之前，我们需要先了解程序的一种基础表示形式：<strong>抽象语法树（AST）</strong>。</p>
+<p>当编译器或分析工具读取源代码时，第一步是<strong>解析（Parsing）</strong>，将文本形式的代码转换为结构化的树形表示。这棵树就是 <a href="https://en.wikipedia.org/wiki/Abstract_syntax_tree">AST</a>。</p>
+<blockquote>
+<p><strong>定义</strong>：AST 是源代码语法结构的树状表示，每个节点代表代码中的一个语法结构（如表达式、语句、声明等）。</p>
+</blockquote>
+<p>如下图</p>
+<p><img alt="image" src="https://en.wikipedia.org/wiki/Abstract_syntax_tree#/media/File:Abstract_syntax_tree_for_Euclidean_algorithm.svg" /></p>
+<p><strong>为什么叫"抽象"？</strong></p>
+<p>因为它省略了源代码中不影响语义的细节，比如：
+- 括号（通过树的结构隐含表示优先级）
+- 分号、逗号等分隔符
+- 空格和注释</p>
+<h3 id="12">1.2 一个简单的例子</h3>
+<p>考虑这行代码：</p>
+<pre><code class="language-c">int result = a + b * 2;
+</code></pre>
+<p>它的 AST 大致如下：</p>
+<pre><code>         VariableDeclaration
+              /        \
+         Type          Init
+          |             |
+        &quot;int&quot;     Assignment
+                   /       \
+              Var          BinaryExpr(+)
+               |            /        \
+          &quot;result&quot;    Var         BinaryExpr(*)
+                       |           /        \
+                     &quot;a&quot;        Var        Literal
+                                 |            |
+                               &quot;b&quot;           2
+</code></pre>
+<p>注意：
+- 乘法 <code>*</code> 比加法 <code>+</code> 先计算，这通过树的结构（<code>*</code> 是 <code>+</code> 的子节点）自然表达
+- 源代码中的括号、分号等都不在 AST 中</p>
+<h3 id="13-ast">1.3 AST 节点的常见类型</h3>
+<p>不同语言的 AST 结构有所不同，但通常包含以下类型的节点：</p>
+<table>
+<thead>
+<tr>
+<th>节点类型</th>
+<th>示例</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Literal</strong></td>
+<td><code>42</code>, <code>"hello"</code>, <code>true</code></td>
+<td>字面量值</td>
+</tr>
+<tr>
+<td><strong>Identifier</strong></td>
+<td><code>x</code>, <code>count</code>, <code>printf</code></td>
+<td>变量名、函数名</td>
+</tr>
+<tr>
+<td><strong>BinaryExpr</strong></td>
+<td><code>a + b</code>, <code>x &lt; 10</code></td>
+<td>二元运算表达式</td>
+</tr>
+<tr>
+<td><strong>UnaryExpr</strong></td>
+<td><code>!flag</code>, <code>-x</code>, <code>*ptr</code></td>
+<td>一元运算表达式</td>
+</tr>
+<tr>
+<td><strong>CallExpr</strong></td>
+<td><code>printf("hi")</code></td>
+<td>函数调用</td>
+</tr>
+<tr>
+<td><strong>IfStmt</strong></td>
+<td><code>if (cond) {...}</code></td>
+<td>条件语句</td>
+</tr>
+<tr>
+<td><strong>WhileStmt</strong></td>
+<td><code>while (cond) {...}</code></td>
+<td>循环语句</td>
+</tr>
+<tr>
+<td><strong>Assignment</strong></td>
+<td><code>x = 10</code></td>
+<td>赋值语句</td>
+</tr>
+<tr>
+<td><strong>FunctionDecl</strong></td>
+<td><code>int foo() {...}</code></td>
+<td>函数声明</td>
+</tr>
+<tr>
+<td><strong>VarDecl</strong></td>
+<td><code>int x = 5</code></td>
+<td>变量声明</td>
+</tr>
+</tbody>
+</table>
+<h3 id="14-ast">1.4 AST 的遍历</h3>
+<p>分析工具通过<strong>遍历</strong> AST 来检查代码。常见的遍历方式：</p>
+<p><strong>前序遍历（Pre-order）</strong>：先访问当前节点，再访问子节点</p>
+<pre><code>访问顺序：根 → 左子树 → 右子树
+</code></pre>
+<p><strong>后序遍历（Post-order）</strong>：先访问子节点，再访问当前节点</p>
+<pre><code>访问顺序：左子树 → 右子树 → 根
+</code></pre>
+<p><strong>示例：用 AST 遍历查找所有函数调用</strong></p>
+<pre><code class="language-python">def find_calls(node):
+    if node.type == &quot;CallExpr&quot;:
+        print(f&quot;Found call to: {node.function_name}&quot;)
+
+    for child in node.children:
+        find_calls(child)  # 递归遍历子节点
+</code></pre>
+<h3 id="15-ast-vs">1.5 AST vs 其他程序表示</h3>
+<table>
+<thead>
+<tr>
+<th>表示形式</th>
+<th>特点</th>
+<th>适用场景</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>AST</strong></td>
+<td>保留语法结构，接近源代码</td>
+<td>代码风格检查、重构、简单的模式匹配</td>
+</tr>
+<tr>
+<td><strong>CFG</strong></td>
+<td>表示控制流，基本块为节点</td>
+<td>控制流分析、可达性分析</td>
+</tr>
+<tr>
+<td><strong>IR</strong></td>
+<td>中间表示，如 LLVM IR</td>
+<td>编译器优化、跨语言分析</td>
+</tr>
+<tr>
+<td><strong>SSA</strong></td>
+<td>静态单赋值形式</td>
+<td>数据流分析、优化</td>
+</tr>
+<tr>
+<td><strong>PDG</strong></td>
+<td>程序依赖图</td>
+<td>切片分析、并行化</td>
+</tr>
+</tbody>
+</table>
+<p>AST 是最接近源代码的表示，而 CFG、IR 等是在 AST 基础上进一步抽象的结果。很多分析工具会先构建 AST，再从 AST 生成 CFG 等其他表示。</p>
+<h3 id="16-astsymbolic-ast">1.6 符号化 AST（Symbolic AST）</h3>
+<p>在符号执行工具（如 angr）中，表达式也以 AST 形式表示，但节点可以是<strong>符号变量</strong>而非具体值：</p>
+<pre><code class="language-python">import claripy
+
+# 创建一个符号变量（代表未知的用户输入）
+user_input = claripy.BVS('user_input', 32)  # 32位符号位向量
+
+# 构建符号表达式
+expr = user_input + 10
+
+# 查看 AST 结构
+print(expr)  # &lt;BV32 user_input + 0xa&gt;
+print(expr.op)  # '__add__'
+print(expr.args)  # (&lt;BV32 user_input&gt;, &lt;BV32 0xa&gt;)
+</code></pre>
+<p>这种符号 AST 允许我们：
+- 追踪值的来源（如果 AST 中包含 <code>user_input</code>，说明值受用户输入影响）
+- 使用约束求解器求解满足特定条件的输入</p>
+<p>这也是为什么在 angr 的污点分析中，我们可以通过检查寄存器值的 AST 是否包含特定符号变量来判断污点是否传播到了该位置。</p>
+<h2 id="2">2. 控制流分析基础</h2>
+<h3 id="21">2.1 什么是控制流？</h3>
+<p><strong>控制流（Control Flow）</strong> 描述的是程序执行的顺序。简单来说，就是"程序下一步会执行哪条语句"。</p>
+<p>看一个简单的例子：</p>
+<pre><code class="language-c">int x = 1;        // 语句1
+if (x &gt; 0) {      // 语句2
+    x = x + 1;    // 语句3
+} else {
+    x = x - 1;    // 语句4
+}
+printf(&quot;%d&quot;, x);  // 语句5
+</code></pre>
+<p>这段代码的控制流是：
+- 语句1 → 语句2（顺序执行）
+- 语句2 → 语句3 或 语句4（条件分支）
+- 语句3 → 语句5（跳过else）
+- 语句4 → 语句5（合并）</p>
+<p>在 x86-64 汇编代码层面，控制流的表征是 rip 寄存器的变化，它指向下一条要执行的指令地址。</p>
+<h3 id="12-basic-block">1.2 基本块（Basic Block）</h3>
+<p><strong>基本块</strong>是控制流分析中最重要的概念之一。</p>
+<blockquote>
+<p><strong>定义</strong>：基本块是一段连续的代码，满足两个条件：
+1. 只能从第一条语句进入
+2. 只能从最后一条语句离开</p>
+</blockquote>
+<p>换句话说，基本块中的语句要么全部执行，要么全部不执行，没有中间状态。</p>
+<p><strong>为什么需要基本块？</strong></p>
+<p>程序可能有成千上万条语句，如果逐条分析效率太低。把语句打包成基本块后，我们可以把整个块当作一个单元来分析，大大提高效率。</p>
+<p>此外，基本块是构建控制流图（CFG）的节点，是后续数据流分析的基础，也是一些编译器优化 Pass 的基本单位（如 basic block reordering）</p>
+<p><strong>如何划分基本块？</strong></p>
+<p>找到以下三种语句，它们就是基本块的边界：</p>
+<ol>
+<li><strong>入口语句（Leader）</strong>：</li>
+<li>程序的第一条语句</li>
+<li>跳转目标（如 <code>if</code> 的两个分支起点、循环开始处）</li>
+<li>
+<p>跳转语句的下一条语句</p>
+</li>
+<li>
+<p>从一个入口语句开始，到下一个入口语句之前的所有语句，构成一个基本块。</p>
+</li>
+</ol>
+<p><strong>示例</strong>：</p>
+<pre><code class="language-c">int main(){
+int sum = 0;          // B1: 入口语句（程序开始）
+int i = 0;            // B1
+
+while (i &lt; 10) {      // B2: 入口语句（循环开始，也是跳转目标）
+    sum = sum + i;    // B3: 入口语句（条件为真的分支）
+    i = i + 1;        // B3
+}
+
+printf(&quot;%d&quot;, sum);    // B4: 入口语句（循环后的语句）
+return 0;            // B4
+}
+</code></pre>
+<p>这段代码被划分为4个基本块：
+- <strong>B1</strong>：初始化部分
+- <strong>B2</strong>：循环条件判断
+- <strong>B3</strong>：循环体
+- <strong>B4</strong>：循环结束后的代码</p>
+<h3 id="13-control-flow-graph-cfg">1.3 控制流图（Control Flow Graph, CFG）</h3>
+<p><strong>控制流图</strong>是用图的形式表示程序控制流的数据结构。</p>
+<ul>
+<li><strong>节点（Node）</strong>：每个基本块是一个节点</li>
+<li><strong>边（Edge）</strong>：如果基本块A执行完后可能执行基本块B，就从A画一条边到B</li>
+</ul>
+<p>上面的示例对应的CFG：</p>
+<pre><code>    ┌─────┐
+    │ B1  │  (sum=0, i=0)
+    └──┬──┘
+       ↓
+    ┌─────┐
+┌──→│ B2  │  (i &lt; 10 ?)
+│   └──┬──┘
+│      │
+│   ┌──┴──────────┐
+│   ↓ (true)      ↓ (false)
+│ ┌─────┐      ┌─────┐
+│ │ B3  │      │ B4  │  (printf)
+│ └──┬──┘      └─────┘
+│    │
+└────┘
+</code></pre>
+<p><strong>CFG的用途</strong>：
+- 分析程序的所有可能执行路径
+- 发现死代码（永远不会执行的代码）
+- 进行数据流分析
+- 在漏洞挖掘中，帮助理解程序的执行逻辑</p>
+<h3 id="14-entry-exit">1.4 特殊节点：Entry 和 Exit</h3>
+<p>为了方便分析，CFG通常会添加两个虚拟节点：</p>
+<ul>
+<li><strong>Entry</strong>：程序的入口点，所有分析从这里开始</li>
+<li><strong>Exit</strong>：程序的出口点，所有返回/结束都汇聚到这里</li>
+</ul>
+<pre><code>    ┌───────┐
+    │ Entry │
+    └───┬───┘
+        ↓
+      [实际的CFG]
+        ↓
+    ┌───────┐
+    │ Exit  │
+    └───────┘
+</code></pre>
+<h2 id="3">3. 数据流分析基础</h2>
+<h3 id="21_1">2.1 什么是数据流？</h3>
+<p><strong>数据流（Data Flow）</strong> 描述的是数据在程序中的传播。简单来说，就是"变量的值从哪里来，会流向哪里"。</p>
+<p>考虑以下代码：</p>
+<pre><code class="language-c">int a = 1;       // a的值在这里产生
+int b = a + 2;   // a的值流向这里，b的值在这里产生
+int c = b * 3;   // b的值流向这里
+</code></pre>
+<p>数据流分析关注的问题包括：
+- 某个变量的值可能来自哪些语句？（<strong>到达定义分析</strong>）
+- 某个变量在某个点之后还会被使用吗？（<strong>活跃变量分析</strong>）
+- 某个变量的值是什么范围？（<strong>范围分析</strong>）</p>
+<h3 id="22">2.2 变量的定义与使用</h3>
+<p>在数据流分析中，有两个核心概念：</p>
+<p><strong>定义（Definition / def）</strong>：给变量赋值的语句，通俗理解为“写变量”</p>
+<pre><code class="language-c">x = 10;      // 定义了 x
+y = x + 1;   // 定义了 y
+</code></pre>
+<p><strong>使用（Use）</strong>：读取变量值的语句（“读变量”）</p>
+<pre><code class="language-c">y = x + 1;   // 使用了 x
+z = y * 2;   // 使用了 y
+</code></pre>
+<p>注意：一条语句可以同时定义和使用变量：</p>
+<pre><code class="language-c">x = x + 1;   // 使用了 x（右边），也定义了 x（左边）
+</code></pre>
+<h3 id="23">2.3 数据流分析的通用框架</h3>
+<p>大多数数据流分析都遵循一个通用模式：</p>
+<ol>
+<li><strong>在CFG上进行</strong>：沿着控制流图的边传播信息</li>
+<li><strong>迭代计算</strong>：反复计算直到结果不再变化</li>
+<li><strong>方向性</strong>：</li>
+<li><strong>前向分析</strong>：信息从Entry向Exit传播（如到达定义分析）</li>
+<li><strong>后向分析</strong>：信息从Exit向Entry传播（如活跃变量分析）</li>
+</ol>
+<h2 id="4-live-variable-analysis">4. 活跃变量分析（Live Variable Analysis）</h2>
+<h3 id="31">3.1 什么是活跃变量？</h3>
+<blockquote>
+<p><strong>定义</strong>：如果变量 <code>v</code> 在程序点 <code>p</code> 的值，在 <code>p</code> 之后的某条路径上会被使用（请注意“使用”和“访问”的区别，“使用”特指变量的值被读取），那么 <code>v</code> 在 <code>p</code> 点是<strong>活跃的（live）</strong>。</p>
+</blockquote>
+<p>反过来，如果变量的值之后不会被使用，它就是<strong>死亡的（dead）</strong>。</p>
+<p><strong>示例</strong>：</p>
+<pre><code class="language-c">1: a = 1;
+2: b = a + 2;    // 在这里，a是活跃的（第2行要用）
+3: c = b * 3;    // 在这里，b是活跃的（第3行要用），a是死亡的
+4: return c;     // 在这里，c是活跃的（要返回），a和b都是死亡的
+</code></pre>
+<h3 id="32">3.2 活跃变量分析的用途</h3>
+<ol>
+<li><strong>寄存器分配</strong>：编译器可以把死亡变量占用的寄存器分配给其他变量</li>
+<li><strong>死代码消除</strong>：如果给一个死亡变量赋值，这条语句可能是无用的</li>
+<li><strong>漏洞分析</strong>：</li>
+<li>检查是否有未初始化的变量被使用</li>
+<li>分析敏感数据（如密码）是否在不再需要后被正确清除</li>
+</ol>
+<h3 id="33">3.3 分析算法</h3>
+<p>活跃变量分析是一个<strong>后向分析</strong>，因为我们需要知道变量"之后"会不会被使用。</p>
+<p><strong>核心公式</strong>：</p>
+<p>对于基本块 B：</p>
+<pre><code>IN[B] = use_B ∪ (OUT[B] - def_B)
+OUT[B] = ∪ IN[S]  (对于B的所有后继S)
+</code></pre>
+<ul>
+<li><code>use_B</code>：在B中被使用（且在使用前没有被定义）的变量</li>
+<li><code>def_B</code>：在B中被定义的变量</li>
+<li><code>IN[B]</code>：在B入口处活跃的变量</li>
+<li><code>OUT[B]</code>：在B出口处活跃的变量</li>
+</ul>
+<p><strong>直观理解</strong>：
+- 如果变量在某个后继块中是活跃的，它在当前块出口处也是活跃的
+- 如果变量在当前块中被使用，它在入口处是活跃的
+- 如果变量在当前块中被定义，它的"活跃性"被终止（除非在定义前使用过）</p>
+<p><strong>算法步骤</strong>：</p>
+<pre><code>1. 初始化所有 IN[B] = OUT[B] = ∅
+2. 重复以下步骤直到没有变化：
+   对于每个基本块 B（逆序遍历）：
+     OUT[B] = 所有后继块的 IN 的并集
+     IN[B] = use_B ∪ (OUT[B] - def_B)
+</code></pre>
+<p><strong>完整示例</strong>：</p>
+<pre><code class="language-c">// 基本块 B1
+1: a = 1;
+2: b = 2;
+
+// 基本块 B2 (条件分支)
+3: if (a &gt; 0) {
+
+// 基本块 B3
+4:     c = a + b;
+5:     b = c;
+
+// 基本块 B4
+6: } else {
+7:     c = a - b;
+8: }
+
+// 基本块 B5
+9: return c;
+</code></pre>
+<p>分析结果：</p>
+<table>
+<thead>
+<tr>
+<th>基本块</th>
+<th>use_B</th>
+<th>def_B</th>
+<th>IN[B]</th>
+<th>OUT[B]</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>B5</td>
+<td>{c}</td>
+<td>{}</td>
+<td>{c}</td>
+<td>{}</td>
+</tr>
+<tr>
+<td>B4</td>
+<td>{a, b}</td>
+<td>{c}</td>
+<td>{a, b}</td>
+<td>{c}</td>
+</tr>
+<tr>
+<td>B3</td>
+<td>{a, b}</td>
+<td>{c, b}</td>
+<td>{a, b}</td>
+<td>{c}</td>
+</tr>
+<tr>
+<td>B2</td>
+<td>{a}</td>
+<td>{}</td>
+<td>{a, b}</td>
+<td>{a, b}</td>
+</tr>
+<tr>
+<td>B1</td>
+<td>{}</td>
+<td>{a, b}</td>
+<td>{}</td>
+<td>{a, b}</td>
+</tr>
+</tbody>
+</table>
+<h2 id="5-dead-code-detection">5. 死代码检测（Dead Code Detection）</h2>
+<h3 id="51">5.1 什么是死代码？</h3>
+<p>死代码分为两类：</p>
+<p><strong>1. 不可达代码（Unreachable Code）</strong>：永远不会被执行的代码</p>
+<pre><code class="language-c">int foo() {
+    return 1;
+    printf(&quot;hello&quot;);  // 不可达：return之后的代码
+}
+
+void bar() {
+    if (false) {
+        printf(&quot;never&quot;);  // 不可达：条件永远为假
+    }
+}
+</code></pre>
+<p><strong>2. 无用代码（Useless Code）</strong>：执行了但结果没有被使用</p>
+<pre><code class="language-c">int baz() {
+    int x = 1;      // 无用：x的值从未被使用
+    int y = 2;
+    return y;
+}
+
+int qux() {
+    int a = 1;
+    a = 2;          // 第一个赋值无用：被第二个覆盖
+    return a;
+}
+</code></pre>
+<h3 id="52">5.2 检测不可达代码</h3>
+<p>使用 <strong>CFG可达性分析</strong>：</p>
+<ol>
+<li>从 Entry 节点开始</li>
+<li>沿着CFG的边遍历所有可达的基本块</li>
+<li>未被访问到的基本块就是不可达代码</li>
+</ol>
+<pre><code class="language-python">def find_unreachable(cfg):
+    reachable = set()
+    worklist = [cfg.entry]
+
+    while worklist:
+        block = worklist.pop()
+        if block not in reachable:
+            reachable.add(block)
+            worklist.extend(block.successors)
+
+    return cfg.all_blocks - reachable
+</code></pre>
+<h3 id="53">5.3 检测无用代码</h3>
+<p>利用<strong>活跃变量分析</strong>的结果：</p>
+<blockquote>
+<p>如果一条赋值语句 <code>x = ...</code> 中，<code>x</code> 在语句之后不是活跃的，那么这条语句就是无用的（其结果不会被使用）。</p>
+</blockquote>
+<p><strong>示例</strong>：</p>
+<pre><code class="language-c">1: a = 1;       // a在第2行后不活跃 → 无用代码!
+2: a = 2;       // a在第3行被使用 → 有用
+3: b = a;
+4: return b;
+</code></pre>
+<p><strong>检测算法</strong>：</p>
+<pre><code class="language-python">def find_dead_assignments(cfg, live_vars):
+    dead = []
+    for block in cfg.blocks:
+        for stmt in block.statements:
+            if is_assignment(stmt):
+                defined_var = get_defined_var(stmt)
+                if defined_var not in live_vars.OUT[stmt]:
+                    dead.append(stmt)
+    return dead
+</code></pre>
+<h3 id="54">5.4 死代码与漏洞挖掘</h3>
+<p>死代码检测在安全分析中很有用：</p>
+<ol>
+<li><strong>发现逻辑错误</strong>：不可达代码可能暗示着逻辑bug</li>
+<li><strong>减少分析范围</strong>：排除死代码可以加快漏洞扫描</li>
+<li><strong>发现敏感信息泄露</strong>：有时候开发者"删除"敏感代码只是让它不可达</li>
+<li><strong>识别后门</strong>：某些后门可能隐藏在看似不可达的代码中</li>
+</ol>
+<h2 id="6-range-analysis">6. 范围分析（Range Analysis）/ 区间分析</h2>
+<h3 id="61">6.1 什么是范围分析？</h3>
+<p>范围分析试图确定程序中数值变量的可能取值范围。</p>
+<pre><code class="language-c">int x = 5;           // x ∈ [5, 5]
+int y = x + 10;      // y ∈ [15, 15]
+if (y &gt; 0) {
+    int z = y * 2;   // z ∈ [30, 30]
+}
+</code></pre>
+<p>更复杂的例子：</p>
+<pre><code class="language-c">int x = input();     // x ∈ [-∞, +∞]（用户输入，未知范围）
+if (x &gt; 0 &amp;&amp; x &lt; 100) {
+    // 在这个分支内，x ∈ [1, 99]
+    int y = x * 2;   // y ∈ [2, 198]
+}
+</code></pre>
+<h3 id="62">6.2 范围分析的用途</h3>
+<ol>
+<li>
+<p><strong>数组越界检测</strong>：
+   <code>c
+   int arr[10];
+   int i = get_index();  // 分析 i 的范围
+   arr[i] = 0;           // 如果 i ∈ [0, 9]，安全；否则可能越界</code></p>
+</li>
+<li>
+<p><strong>整数溢出检测</strong>：
+   <code>c
+   int a = get_value();  // a ∈ [0, 1000000]
+   int b = a * a;        // 可能溢出！1000000² 超过 int 范围</code></p>
+</li>
+<li>
+<p><strong>除零检测</strong>：
+   <code>c
+   int divisor = calc();
+   if (divisor &gt;= 0) {   // divisor ∈ [0, +∞]
+       int result = 100 / divisor;  // 危险：0在范围内！
+   }</code></p>
+</li>
+<li>
+<p><strong>优化条件判断</strong>：
+   <code>c
+   int x = 5;
+   if (x &gt; 10) {  // 范围分析知道 x=5，条件永假
+       // 可以被优化掉
+   }</code></p>
+</li>
+</ol>
+<h3 id="63">6.3 区间运算规则</h3>
+<p>范围分析需要定义区间上的运算：</p>
+<p><strong>加法</strong>：<code>[a, b] + [c, d] = [a+c, b+d]</code></p>
+<p><strong>减法</strong>：<code>[a, b] - [c, d] = [a-d, b-c]</code></p>
+<p><strong>乘法</strong>：<code>[a, b] × [c, d] = [min(ac,ad,bc,bd), max(ac,ad,bc,bd)]</code></p>
+<p><strong>除法</strong>：需要特殊处理除零情况</p>
+<p><strong>示例</strong>：</p>
+<pre><code>[1, 5] + [2, 3] = [3, 8]
+[1, 5] - [2, 3] = [-2, 3]
+[1, 5] × [2, 3] = [2, 15]
+</code></pre>
+<h3 id="64">6.4 条件分支的范围收窄</h3>
+<p>当程序进入条件分支时，我们可以根据条件收窄变量的范围：</p>
+<pre><code class="language-c">int x = input();     // x ∈ [-∞, +∞]
+
+if (x &gt; 10) {
+    // 在这里 x ∈ [11, +∞]
+    if (x &lt; 20) {
+        // 在这里 x ∈ [11, 19]
+    }
+}
+</code></pre>
+<p>这种技术叫做<strong>路径敏感分析（Path-Sensitive Analysis）</strong>。</p>
+<h3 id="65">6.5 循环中的范围分析</h3>
+<p>循环给范围分析带来挑战：</p>
+<pre><code class="language-c">int i = 0;
+while (i &lt; 100) {
+    i = i + 1;
+}
+</code></pre>
+<p>如果精确分析，第1次迭代后 i=1，第2次后 i=2... 这样需要100次才能得出结论。</p>
+<p>实际的分析器会使用<strong>加宽（Widening）</strong> 技术来加速收敛：</p>
+<ul>
+<li>第1次迭代：i ∈ [0, 0]</li>
+<li>第2次迭代：i ∈ [0, 1]</li>
+<li>加宽后：i ∈ [0, +∞]</li>
+<li>结合循环条件：i ∈ [0, 99]（在循环内）</li>
+</ul>
+<h2 id="7">7. 实战：在漏洞挖掘中应用这些概念</h2>
+<h3 id="71-cfg">7.1 用CFG分析程序逻辑</h3>
+<p>当审计一个函数时，画出它的CFG可以帮助理解：
+- 有哪些执行路径
+- 错误处理是否完整
+- 是否有遗漏的边界情况</p>
+<h3 id="72">7.2 用数据流追踪污点</h3>
+<p><strong>污点分析（Taint Analysis）</strong> 是数据流分析的应用：</p>
+<pre><code class="language-c">char* input = get_user_input();  // 污点源
+char* cmd = concat(&quot;ls &quot;, input); // 污点传播
+system(cmd);                      // 污点汇聚点 → 命令注入！
+</code></pre>
+<p>追踪数据从"不可信源"到"危险函数"的流动，可以发现注入漏洞。</p>
+<h3 id="73">7.3 用范围分析发现溢出</h3>
+<pre><code class="language-c">int size = atoi(argv[1]);         // size ∈ [-∞, +∞]
+if (size &gt; 0) {                    // size ∈ [1, +∞]
+    char* buf = malloc(size + 1);  // 可能整数溢出！
+    // 如果 size = INT_MAX，size+1 会溢出变成负数
+}
+</code></pre>
+<p>范围分析可以标记这类潜在的整数溢出问题。</p>
+<h3 id="74">7.4 综合示例</h3>
+<pre><code class="language-c">void vulnerable_function(int user_index, int user_value) {
+    int buffer[100];
+
+    // 范围分析：user_index ∈ [-∞, +∞]
+    // 没有边界检查！
+
+    if (user_index &gt;= 0) {
+        // 范围收窄：user_index ∈ [0, +∞]
+        // 仍然可能 &gt;= 100，越界！
+
+        buffer[user_index] = user_value;  // 数组越界写入
+
+        // 活跃变量：buffer[user_index] 的值是否被使用？
+        // 如果不使用，可能是无意的bug
+    }
+
+    return;
+
+    // 死代码：return 之后的代码不会执行
+    cleanup();
+}
+</code></pre>
+<h2 id="8-pointer-analysis">8. 指针分析（Pointer Analysis）</h2>
+<h3 id="81">8.1 为什么需要指针分析？</h3>
+<p>在前面的数据流分析中，我们假设变量之间是相互独立的。但在实际程序中，<strong>指针</strong>的存在让情况变得复杂：</p>
+<pre><code class="language-c">int a = 1;
+int b = 2;
+int *p;
+
+if (condition) {
+    p = &amp;a;
+} else {
+    p = &amp;b;
+}
+
+*p = 10;  // 这条语句修改了谁？a 还是 b？
+</code></pre>
+<p>如果不知道 <code>p</code> 指向谁，我们就无法准确分析 <code>*p = 10</code> 的影响。<strong>指针分析</strong>（也叫<strong>别名分析，Alias Analysis</strong>）就是为了回答这个问题：<strong>在程序的某个点，一个指针可能指向哪些内存位置？</strong></p>
+<h3 id="82">8.2 指针分析的核心概念</h3>
+<p><strong>指向关系（Points-to Relation）</strong></p>
+<p>指针分析的目标是计算一个<strong>指向集合（Points-to Set）</strong>，表示每个指针可能指向的对象：</p>
+<pre><code class="language-c">int a, b, c;
+int *p = &amp;a;      // pt(p) = {a}
+int *q = &amp;b;      // pt(q) = {b}
+
+if (cond) {
+    p = &amp;c;       // pt(p) = {a, c}（可能是a或c）
+}
+
+int **pp = &amp;p;    // pt(pp) = {p}
+</code></pre>
+<p><strong>别名（Alias）</strong></p>
+<p>如果两个指针可能指向同一个内存位置，它们就是<strong>别名</strong>：</p>
+<pre><code class="language-c">int x;
+int *p = &amp;x;
+int *q = &amp;x;
+// p 和 q 是别名，因为它们都指向 x
+</code></pre>
+<p>别名分析在漏洞挖掘中非常重要，因为通过一个指针的修改可能影响到另一个看似无关的变量。</p>
+<h3 id="83">8.3 指针分析的分类</h3>
+<p>根据精度和效率的权衡，指针分析有多种变体：</p>
+<p><strong>1. 流敏感 vs 流不敏感（Flow-Sensitive vs Flow-Insensitive）</strong></p>
+<ul>
+<li><strong>流敏感</strong>：考虑语句的执行顺序，不同程序点的指向关系可能不同</li>
+<li><strong>流不敏感</strong>：忽略顺序，计算整个程序中所有可能的指向关系</li>
+</ul>
+<pre><code class="language-c">int *p;
+p = &amp;a;      // 流敏感：此处 pt(p) = {a}
+p = &amp;b;      // 流敏感：此处 pt(p) = {b}
+             // 流不敏感：pt(p) = {a, b}（整个程序）
+</code></pre>
+<p><strong>2. 上下文敏感 vs 上下文不敏感（Context-Sensitive vs Context-Insensitive）</strong></p>
+<ul>
+<li><strong>上下文敏感</strong>：区分函数的不同调用点</li>
+<li><strong>上下文不敏感</strong>：合并所有调用点的信息</li>
+</ul>
+<pre><code class="language-c">int* identity(int *x) {
+    return x;
+}
+
+int a, b;
+int *p = identity(&amp;a);  // 上下文敏感：pt(p) = {a}
+int *q = identity(&amp;b);  // 上下文敏感：pt(q) = {b}
+                        // 上下文不敏感：pt(p) = pt(q) = {a, b}
+</code></pre>
+<p><strong>3. 字段敏感 vs 字段不敏感（Field-Sensitive vs Field-Insensitive）</strong></p>
+<ul>
+<li><strong>字段敏感</strong>：区分结构体的不同字段</li>
+<li><strong>字段不敏感</strong>：将整个结构体视为一个对象</li>
+</ul>
+<pre><code class="language-c">struct S { int *f1; int *f2; };
+struct S s;
+int a, b;
+s.f1 = &amp;a;
+s.f2 = &amp;b;
+// 字段敏感：pt(s.f1) = {a}, pt(s.f2) = {b}
+// 字段不敏感：pt(s.*) = {a, b}
+</code></pre>
+<h3 id="84-andersen">8.4 Andersen 算法（包含式分析）</h3>
+<p>Andersen 算法是最经典的流不敏感指针分析算法，基于<strong>约束求解</strong>：</p>
+<p><strong>约束规则</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>语句类型</th>
+<th>约束</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>p = &amp;a</code></td>
+<td>{a} ⊆ pt(p)</td>
+</tr>
+<tr>
+<td><code>p = q</code></td>
+<td>pt(q) ⊆ pt(p)</td>
+</tr>
+<tr>
+<td><code>p = *q</code></td>
+<td>对于 q 指向的每个 r：pt(r) ⊆ pt(p)</td>
+</tr>
+<tr>
+<td><code>*p = q</code></td>
+<td>对于 p 指向的每个 r：pt(q) ⊆ pt(r)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>示例</strong>：</p>
+<pre><code class="language-c">int a, b;
+int *p = &amp;a;     // 约束：{a} ⊆ pt(p)
+int *q = &amp;b;     // 约束：{b} ⊆ pt(q)
+int *r = p;      // 约束：pt(p) ⊆ pt(r)
+</code></pre>
+<p>求解后：<code>pt(p) = {a}</code>, <code>pt(q) = {b}</code>, <code>pt(r) = {a}</code></p>
+<h3 id="85">8.5 指针分析在漏洞挖掘中的应用</h3>
+<p><strong>1. Use-After-Free 检测</strong></p>
+<pre><code class="language-c">struct obj *p = malloc(sizeof(struct obj));
+struct obj *q = p;  // 指针分析：q 和 p 是别名
+free(p);
+q-&gt;data = 10;       // UAF！因为 q 指向已释放的内存
+</code></pre>
+<p>指针分析帮助识别 <code>q</code> 和 <code>p</code> 指向同一对象，从而发现 UAF。</p>
+<p><strong>2. 空指针解引用检测</strong></p>
+<pre><code class="language-c">int *p = NULL;
+if (cond) {
+    p = &amp;x;
+}
+*p = 10;  // 指针分析：pt(p) = {NULL, x}，可能空指针解引用
+</code></pre>
+<p><strong>3. 污点传播的精确追踪</strong></p>
+<pre><code class="language-c">char *input = get_user_input();  // 污点
+char *p = input;
+char *q = p;
+// 指针分析告诉我们 q 也指向污点数据
+system(q);  // 漏洞！
+</code></pre>
+<h2 id="9-taint-analysis">9. 污点分析（Taint Analysis）</h2>
+<h3 id="91">9.1 什么是污点分析？</h3>
+<p><strong>污点分析</strong>是一种追踪"不可信数据"在程序中传播的技术。它的核心思想很简单：</p>
+<ol>
+<li>标记某些数据为"污点"（不可信）</li>
+<li>追踪污点数据如何在程序中流动</li>
+<li>检查污点数据是否到达了"敏感操作"</li>
+</ol>
+<p>如果污点数据未经验证就到达敏感操作，就可能存在安全漏洞。</p>
+<p>其实这个概念也很好理解，想象一下你刚吃了糖醋排骨，手上沾了酱汁，这个时候来了一通电话，你把一根手指擦干净去接电话，没想到电话内容比较棘手，所以你接电话的时候会有一些小动作比如揉揉脸，搓头发，拿起桌边的小东西把玩这种。等到你挂了电话，问题来了，哪里被你刚才摸到了呢？答案就是你刚才吃糖醋排骨的时候手上沾的酱汁，这个酱汁就是污点，它通过你的手传播到了你的脸、头发和桌边的小东西上。如果这些地方是敏感的，比如你的眼睛或者食物，那就可能引发问题。</p>
+<p>而污点分析也是类似的，程序中的不可信数据（比如用户输入）就像是手上的酱汁，通过变量赋值、函数调用等操作传播到程序的其他部分。如果这些污点数据最终被用在敏感操作（比如执行系统命令、数据库查询等）上，而没有经过适当的验证或净化，就可能导致安全漏洞。</p>
+<h3 id="92">9.2 污点分析的三要素</h3>
+<p><strong>1. 污点源（Source）</strong></p>
+<p>不可信数据的来源，通常是：
+- 用户输入：<code>scanf()</code>, <code>read()</code>, <code>recv()</code>, <code>fgets()</code>
+- 环境变量：<code>getenv()</code>
+- 文件内容：<code>fread()</code>, 配置文件
+- 网络数据：<code>recvfrom()</code>, HTTP请求参数</p>
+<pre><code class="language-c">char buffer[100];
+read(fd, buffer, 100);  // buffer 现在是污点数据
+</code></pre>
+<p><strong>2. 污点传播规则（Propagation Rules）</strong></p>
+<p>定义污点如何从一个变量传播到另一个变量：</p>
+<pre><code class="language-c">char *src = get_input();   // src 是污点
+char *dst = malloc(100);
+strcpy(dst, src);          // dst 也变成污点（传播）
+int len = strlen(src);     // len 也是污点（依赖污点数据）
+</code></pre>
+<p>常见的传播规则：
+- <strong>赋值传播</strong>：<code>y = x</code> → 如果 x 是污点，y 也是污点
+- <strong>运算传播</strong>：<code>z = x + y</code> → 如果 x 或 y 是污点，z 也是污点
+- <strong>函数传播</strong>：<code>strcpy(dst, src)</code> → 如果 src 是污点，dst 也是污点</p>
+<p><strong>3. 污点汇聚点（Sink）</strong></p>
+<p>敏感操作，如果污点数据到达这里可能造成安全问题：</p>
+<table>
+<thead>
+<tr>
+<th>漏洞类型</th>
+<th>典型 Sink</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>命令注入</td>
+<td><code>system()</code>, <code>exec()</code>, <code>popen()</code></td>
+</tr>
+<tr>
+<td>SQL注入</td>
+<td><code>mysql_query()</code>, SQL执行函数</td>
+</tr>
+<tr>
+<td>路径遍历</td>
+<td><code>open()</code>, <code>fopen()</code></td>
+</tr>
+<tr>
+<td>格式化字符串</td>
+<td><code>printf()</code> 的格式化参数</td>
+</tr>
+<tr>
+<td>缓冲区溢出</td>
+<td><code>strcpy()</code>, <code>memcpy()</code> 的目标缓冲区</td>
+</tr>
+<tr>
+<td>XSS</td>
+<td>HTML输出函数</td>
+</tr>
+</tbody>
+</table>
+<h3 id="93">9.3 污点分析示例</h3>
+<p><strong>示例1：命令注入检测</strong></p>
+<pre><code class="language-c">char filename[256];
+printf(&quot;Enter filename: &quot;);
+scanf(&quot;%s&quot;, filename);           // Source: filename 被标记为污点
+
+char cmd[512];
+sprintf(cmd, &quot;cat %s&quot;, filename); // 传播: cmd 也是污点
+
+system(cmd);                      // Sink: 污点到达 system()
+                                  // 报告：可能的命令注入漏洞！
+</code></pre>
+<p><strong>示例2：SQL注入检测</strong></p>
+<pre><code class="language-c">char *user_id = getenv(&quot;USER_ID&quot;);  // Source: user_id 是污点
+
+char query[1024];
+sprintf(query, &quot;SELECT * FROM users WHERE id='%s'&quot;, user_id);
+                                     // 传播: query 是污点
+
+mysql_query(conn, query);            // Sink: 污点到达 SQL 执行
+                                     // 报告：可能的SQL注入漏洞！
+</code></pre>
+<p><strong>示例3：正确的净化（Sanitization）</strong></p>
+<pre><code class="language-c">char *input = get_user_input();     // Source: input 是污点
+
+// 净化：验证输入只包含数字
+if (is_numeric(input)) {            // 污点被&quot;净化&quot;
+    int value = atoi(input);        // value 不再是污点
+    arr[value] = 0;                 // 但是也可能有溢出风险
+}
+</code></pre>
+<h3 id="94">9.4 污点分析的实现方式</h3>
+<p><strong>1. 静态污点分析</strong></p>
+<p>在不运行程序的情况下，分析源代码或二进制：
+- 优点：覆盖所有代码路径，发现潜在漏洞
+- 缺点：可能产生误报，难以处理复杂的控制流</p>
+<p><strong>2. 动态污点分析</strong></p>
+<p>在程序运行时追踪污点传播：
+- 优点：精确，没有误报
+- 缺点：只能覆盖执行到的路径，有性能开销</p>
+<p><strong>3. 混合方法</strong></p>
+<p>结合静态和动态分析的优点：
+- 静态分析找出可疑路径
+- 动态分析验证是否真的可利用</p>
+<h3 id="95">9.5 污点分析工具实战</h3>
+<p>以下是几个主流的支持污点分析的工具：</p>
+<h4 id="951-codeql">9.5.1 CodeQL</h4>
+<p>CodeQL 是 GitHub 开发的语义代码分析引擎，支持多种语言（C/C++, Java, Python, JavaScript 等）。</p>
+<p><strong>特点</strong>：
+- 将代码转换为数据库，用类SQL的查询语言分析
+- 内置大量安全查询规则
+- 支持自定义污点追踪规则</p>
+<p><strong>示例：查找命令注入</strong></p>
+<pre><code class="language-ql">import cpp
+import semmle.code.cpp.dataflow.TaintTracking
+
+class CommandInjection extends TaintTracking::Configuration {
+  CommandInjection() { this = &quot;CommandInjection&quot; }
+
+  // 定义污点源：用户输入函数
+  override predicate isSource(DataFlow::Node source) {
+    exists(FunctionCall fc |
+      fc.getTarget().hasName([&quot;gets&quot;, &quot;scanf&quot;, &quot;read&quot;]) and
+      source.asExpr() = fc.getAnArgument()
+    )
+  }
+
+  // 定义污点汇聚点：危险函数
+  override predicate isSink(DataFlow::Node sink) {
+    exists(FunctionCall fc |
+      fc.getTarget().hasName([&quot;system&quot;, &quot;popen&quot;, &quot;execve&quot;]) and
+      sink.asExpr() = fc.getArgument(0)
+    )
+  }
+}
+
+from CommandInjection cfg, DataFlow::PathNode source, DataFlow::PathNode sink
+where cfg.hasFlowPath(source, sink)
+select sink, source, sink, &quot;Possible command injection from $@.&quot;, source, &quot;user input&quot;
+</code></pre>
+<p><strong>使用流程</strong>：</p>
+<pre><code class="language-bash"># 1. 创建数据库
+codeql database create mydb --language=cpp --source-root=./src
+
+# 2. 运行查询
+codeql database analyze mydb ./queries/command-injection.ql --format=csv --output=results.csv
+</code></pre>
+<h4 id="952-angr">9.5.2 angr</h4>
+<p>angr 是一个强大的二进制分析框架，支持符号执行和污点分析。</p>
+<p><strong>特点</strong>：
+- 直接分析二进制文件，无需源代码
+- 支持多种架构（x86, ARM, MIPS 等）
+- 可以与符号执行结合，自动生成触发漏洞的输入</p>
+<p><strong>示例：用 angr 进行污点分析</strong></p>
+<pre><code class="language-python">import angr
+import claripy
+
+# 加载二进制
+proj = angr.Project('./vulnerable_binary', auto_load_libs=False)
+
+# 创建符号化的输入（相当于污点源）
+symbolic_input = claripy.BVS('user_input', 100 * 8)  # 100字节符号输入
+
+# 创建初始状态
+state = proj.factory.entry_state(
+    args=['./vulnerable_binary'],
+    stdin=angr.SimFileStream(name='stdin', content=symbolic_input)
+)
+
+# 创建模拟管理器
+simgr = proj.factory.simulation_manager(state)
+
+# 定义危险地址（如 system 调用点）
+dangerous_addr = 0x401234  # 假设这是调用 system() 的地址
+
+# 探索到危险点的路径
+simgr.explore(find=dangerous_addr)
+
+if simgr.found:
+    found_state = simgr.found[0]
+    # 求解触发漏洞的具体输入
+    solution = found_state.solver.eval(symbolic_input, cast_to=bytes)
+    # judge if rdi contains our input
+    rdi_value = found_state.reg.rdi
+    if &quot;user_input&quot; in str(rdi_value): # 在后续章节会提到，angr 的符号化变量以 AST 形式表现，如果 rdi 包含 &quot;user_input&quot; 符号化变量，说明污点传播到了 system() 的参数
+        print(&quot;potential user input reached system()&quot;)
+    print(f&quot;触发漏洞的输入: {solution}&quot;)
+</code></pre>
+<p><strong>angr 的污点追踪</strong>：</p>
+<pre><code class="language-python">from angr.analyses.reaching_definitions import ReachingDefinitionsAnalysis
+
+# 进行到达定义分析（数据流分析的基础）
+rd = proj.analyses.ReachingDefinitions(
+    subject=proj.kb.functions['main'],
+    track_tmps=True
+)
+
+# 分析哪些寄存器/内存被用户输入影响
+# angr 会追踪符号值的传播
+</code></pre>
+<h4 id="953-joern">9.5.3 Joern</h4>
+<p>Joern 是一个开源的代码分析平台，特别适合 C/C++ 的漏洞挖掘。</p>
+<p><strong>特点</strong>：
+- 基于代码属性图（Code Property Graph，CPG）
+- 支持交互式查询
+- 可以表示代码的语法、控制流和数据流</p>
+<p><strong>示例：查找缓冲区溢出</strong></p>
+<pre><code class="language-scala">// 在 Joern shell 中执行
+
+// 查找 strcpy 的调用
+cpg.call(&quot;strcpy&quot;).code.l
+
+// 查找污点源到 strcpy 的数据流
+def source = cpg.call(&quot;gets&quot;).argument
+def sink = cpg.call(&quot;strcpy&quot;).argument(1)
+
+sink.reachableBy(source).code.l
+</code></pre>
+<h4 id="954-semgrep">9.5.4 Semgrep</h4>
+<p>Semgrep 是一个轻量级的静态分析工具，支持自定义规则。</p>
+<p><strong>特点</strong>：
+- 规则编写简单，类似 grep 但理解代码结构
+- 支持多种语言
+- 适合集成到 CI/CD 流水线</p>
+<p><strong>示例：检测 SQL 注入</strong></p>
+<pre><code class="language-yaml">rules:
+  - id: sql-injection
+    languages: [python]
+    message: &quot;Possible SQL injection&quot;
+    severity: ERROR
+    mode: taint
+    pattern-sources:
+      - pattern: flask.request.args.get(...)
+      - pattern: flask.request.form.get(...)
+    pattern-sinks:
+      - pattern: cursor.execute($QUERY, ...)
+        focus-metavariable: $QUERY
+    pattern-sanitizers:
+      - pattern: escape_string(...)
+</code></pre>
+<p><strong>使用</strong>：</p>
+<pre><code class="language-bash">semgrep --config ./rules/sql-injection.yaml ./src/
+</code></pre>
+<h3 id="96">9.6 污点分析的局限性</h3>
+<p><strong>1. 隐式流（Implicit Flow）</strong></p>
+<p>污点可能通过控制流间接传播：</p>
+<pre><code class="language-c">int secret = get_secret();
+int leak = 0;
+
+if (secret &gt; 0) {
+    leak = 1;  // leak 的值依赖于 secret，但没有直接数据流
+}
+</code></pre>
+<p>大多数污点分析只追踪显式数据流，会遗漏这种情况。</p>
+<p><strong>2. 指针别名问题</strong></p>
+<pre><code class="language-c">char *p = get_input();  // p 是污点
+char *q = p;            // q 也是污点
+char *r = q;            // r 也是污点
+
+// 如果指针分析不精确，可能丢失污点
+</code></pre>
+<p><strong>3. 过度污点（Over-tainting）</strong></p>
+<p>过于保守的传播规则会导致大量误报：</p>
+<pre><code class="language-c">int len = strlen(tainted_str);  // len 是污点？
+char buf[100];
+memset(buf, 0, len);            // 如果 len 是污点，这算漏洞吗？
+</code></pre>
+<p><strong>4. 净化函数的识别</strong></p>
+<p>分析器需要知道哪些函数能"清洗"污点：</p>
+<pre><code class="language-c">char *safe = escape_html(user_input);  // safe 还是污点吗？
+</code></pre>
+<h2 id="_1">延伸阅读</h2>
+<ul>
+<li>《编译原理》（龙书）第9章：数据流分析</li>
+<li>《Static Program Analysis》- Anders Møller &amp; Michael I. Schwartzbach</li>
+<li><a href="https://tai-e.pascal-lab.net/">Tai-e 静态分析教程</a></li>
+<li><a href="https://www.bilibili.com/video/BV1b7411K7P4">南京大学《软件分析》课程</a></li>
+<li><a href="https://codeql.github.com/docs/">CodeQL 官方文档</a></li>
+<li><a href="https://docs.angr.io/">angr 官方文档</a></li>
+<li>LLVM 官方文档中的 <a href="https://llvm.org/docs/WritingAnLLVMPass.html">Data Flow Analysis</a></li>
+</ul>
+<h2 id="your-tasks">Your Tasks</h2>
+<ul>
+<li>阅读并理解上述内容</li>
+<li>自学 <a href="https://tai-e.pascal-lab.net/lectures.html">太阿--南京大学软件分析课</a></li>
+</ul></p>
     </article>
 </section>
             <!-- endblock -->
