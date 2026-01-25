@@ -29,5 +29,7 @@ A tutorial site dedicated to teaching the fundamentals of research in binary vul
 
 - [About / 关于](about.md)
 
+## resources
 
+- [个人觉得有用的一些资源](resources.md)
 
